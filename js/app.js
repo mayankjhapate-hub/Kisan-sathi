@@ -1,0 +1,1465 @@
+// Build the dashboard, farming tools, and placeholder views from starter data.
+(function () {
+  const data = window.KISAN_SATHI_DATA;
+  const grid = document.getElementById("feature-grid");
+  const homeView = document.getElementById("home-view");
+  const sectionView = document.getElementById("section-view");
+  const languageButton = document.getElementById("language-toggle");
+  const backButton = document.getElementById("back-button");
+  const calculatorContainer = document.getElementById("calculator-container");
+  let language = "en";
+  let activeFeature = null;
+  const formValues = {};
+  const calculatedFeatures = {};
+  const invalidFields = {};
+  const toolState = {
+    shopsLocation: "",
+    shopsError: "",
+    marketState: "rajasthan",
+    marketDistrict: "jaipur",
+    marketCrop: "wheat",
+    schemeQuery: "",
+    schemeCategory: "all",
+    powerLocation: "",
+    powerError: "",
+    weatherLocation: "",
+    weatherError: "",
+    weatherLoading: false,
+    weatherResult: null,
+    weatherRequestId: 0,
+    diseaseCrop: "wheat",
+    diseaseSymptoms: [],
+    diseasePhotoFile: null,
+    diseasePhotoUrl: "",
+    diseaseError: "",
+    diseaseResults: false
+  };
+  const powerStorageKey = "kisanSathiPowerHistoryV1";
+
+  const textElements = {
+    eyebrow: document.getElementById("welcome-eyebrow"),
+    greeting: document.getElementById("welcome-title"),
+    welcome: document.getElementById("welcome-copy"),
+    back: document.getElementById("back-label"),
+    sectionEyebrow: document.getElementById("section-eyebrow"),
+    sectionCopy: document.getElementById("section-copy"),
+    footer: document.getElementById("footer-copy")
+  };
+
+  const calculatorTitles = {
+    seeding: "seedingTitle",
+    fertilizer: "fertilizerTitle",
+    irrigation: "irrigationTitle",
+    "crop-advisor": "advisorTitle"
+  };
+  const interactiveTitles = {
+    "disease-doctor": "diseaseTitle",
+    "shops-kvk": "shopsTitle",
+    "mandi-rates": "mandiTitle",
+    "govt-schemes": "schemesTitle",
+    "power-cut": "powerTitle",
+    weather: "weatherTitle"
+  };
+
+  // Keep the form shape in one place so all calculator views share the same helpers.
+  const calculatorFields = {
+    seeding: ["crop", "area", "unit", "bighaSize", "sowingMethod"],
+    fertilizer: ["crop", "area", "unit", "bighaSize", "soil", "stage"],
+    irrigation: ["crop", "sowingDate", "soil"],
+    "crop-advisor": ["season", "soil", "water"]
+  };
+
+  function localized(item) {
+    return item[language];
+  }
+
+  function renderCards() {
+    grid.replaceChildren();
+
+    data.features.forEach(function (feature) {
+      const card = document.createElement("button");
+      const icon = document.createElement("span");
+      const text = document.createElement("span");
+      const title = document.createElement("span");
+      const subtitle = document.createElement("span");
+
+      card.className = "feature-card";
+      card.type = "button";
+      icon.className = "card-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = feature.icon;
+      text.className = "card-text";
+      title.className = "card-title";
+      title.textContent = language === "en" ? feature.en : feature.hi;
+      subtitle.className = "card-subtitle";
+      subtitle.textContent = language === "en" ? feature.enHint : feature.hiHint;
+      card.setAttribute("aria-label", title.textContent + ": " + subtitle.textContent);
+
+      text.append(title, subtitle);
+      card.append(icon, text);
+      card.addEventListener("click", function () {
+        openFeature(feature);
+      });
+      grid.append(card);
+    });
+  }
+
+  // Update shared labels, then redraw the current view in the selected language.
+  function renderLanguage() {
+    const copy = data.copy[language];
+    Object.keys(textElements).forEach(function (key) {
+      textElements[key].textContent = copy[key];
+    });
+    languageButton.textContent = copy.languageButton;
+    languageButton.setAttribute("aria-label", copy.languageLabel);
+    grid.setAttribute("aria-label", copy.toolsLabel);
+    document.documentElement.lang = language === "en" ? "en" : "hi";
+    renderCards();
+
+    if (activeFeature) {
+      renderSection(activeFeature);
+    }
+  }
+
+  function makeField(feature, name, options) {
+    const field = document.createElement("div");
+    const label = document.createElement("label");
+    const controlId = "field-" + name;
+    const savedValues = formValues[feature.id] || {};
+    let control;
+
+    field.className = "form-field";
+    label.className = "form-label";
+    label.htmlFor = controlId;
+    label.textContent = options.label;
+    field.append(label);
+
+    if (options.choices) {
+      control = document.createElement("select");
+      options.choices.forEach(function (choice) {
+        const option = document.createElement("option");
+        option.value = choice.id;
+        option.textContent = choice[language] || choice.label;
+        control.append(option);
+      });
+    } else {
+      control = document.createElement("input");
+      control.type = options.type;
+      if (options.type === "number") {
+        control.min = "0.01";
+        control.step = "any";
+        control.inputMode = "decimal";
+      }
+    }
+
+    control.id = controlId;
+    control.name = name;
+    control.className = "form-control";
+    control.required = options.required !== false;
+    if (options.value !== undefined) {
+      control.value = savedValues[name] === undefined ? options.value : savedValues[name];
+    } else if (savedValues[name] !== undefined) {
+      control.value = savedValues[name];
+    }
+    field.append(control);
+    return { field: field, control: control };
+  }
+
+  function formChoices(name) {
+    if (name === "crop") {
+      return data.crops;
+    }
+    if (name === "unit") {
+      return data.units;
+    }
+    if (name === "soil") {
+      return data.soils;
+    }
+    if (name === "sowingMethod") {
+      return [
+        { id: "line", label: data.ui[language].line },
+        { id: "broadcast", label: data.ui[language].broadcast }
+      ];
+    }
+    if (name === "stage") {
+      return [
+        { id: "sowing", label: data.ui[language].sowing },
+        { id: "topDressing", label: data.ui[language].topDressing }
+      ];
+    }
+    if (name === "season") {
+      return data.advisorOptions.seasons;
+    }
+    if (name === "water") {
+      return data.advisorOptions.water;
+    }
+    return null;
+  }
+
+  function fieldLabel(name) {
+    const ui = data.ui[language];
+    if (name === "sowingMethod") {
+      return ui.sowingMethod;
+    }
+    return ui[name];
+  }
+
+  function refreshBighaField(form) {
+    const unitSelect = form.elements.unit;
+    const bighaField = form.querySelector(".bigha-size-field");
+    if (unitSelect && bighaField) {
+      bighaField.hidden = unitSelect.value !== "bigha";
+    }
+  }
+
+  function saveFormValues(feature, form) {
+    const values = {};
+    Array.prototype.forEach.call(form.elements, function (control) {
+      if (control.name) {
+        values[control.name] = control.value;
+      }
+    });
+    formValues[feature.id] = values;
+  }
+
+  function renderCalculatorForm(feature) {
+    const ui = data.ui[language];
+    const form = document.createElement("form");
+    const fields = calculatorFields[feature.id];
+    const result = document.createElement("div");
+
+    form.className = "calculator-form";
+    form.noValidate = true;
+    form.setAttribute("aria-label", ui[calculatorTitles[feature.id]]);
+
+    fields.forEach(function (name) {
+      let options;
+      if (name === "area" || name === "bighaSize") {
+        options = {
+          label: name === "bighaSize" ? ui.bighaSizeInput : ui[name],
+          type: "number",
+          value: name === "area" ? "" : String(data.defaultBighaSquareFeet)
+        };
+      } else if (name === "sowingDate") {
+        options = { label: ui[name], type: "date", value: "" };
+      } else {
+        options = {
+          label: fieldLabel(name),
+          choices: formChoices(name),
+          value: name === "unit" ? "acre" : undefined
+        };
+      }
+
+      const created = makeField(feature, name, options);
+      if (name === "bighaSize") {
+        created.field.classList.add("bigha-size-field");
+      }
+      form.append(created.field);
+    });
+
+    const submit = document.createElement("button");
+    submit.className = "calculate-button";
+    submit.type = "submit";
+    submit.textContent = ui.calculate;
+    form.append(submit);
+
+    const error = document.createElement("p");
+    error.className = "form-error";
+    error.setAttribute("role", "alert");
+    error.hidden = true;
+
+    result.className = "result-box";
+    result.setAttribute("aria-live", "polite");
+    result.hidden = true;
+    calculatorContainer.replaceChildren(form, error, result);
+    calculatorContainer.hidden = false;
+    refreshBighaField(form);
+
+    form.addEventListener("input", function () {
+      saveFormValues(feature, form);
+      delete invalidFields[feature.id];
+      error.hidden = true;
+      result.hidden = true;
+      calculatedFeatures[feature.id] = false;
+    });
+    form.addEventListener("change", function () {
+      saveFormValues(feature, form);
+      refreshBighaField(form);
+      delete invalidFields[feature.id];
+      error.hidden = true;
+      result.hidden = true;
+      calculatedFeatures[feature.id] = false;
+    });
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      saveFormValues(feature, form);
+      const values = formValues[feature.id];
+      const validationMessage = validateForm(feature, values);
+
+      if (validationMessage) {
+        invalidFields[feature.id] = validationMessage.field;
+        error.textContent = validationMessage.message;
+        error.hidden = false;
+        if (form.elements[validationMessage.field]) {
+          form.elements[validationMessage.field].focus();
+        }
+        return;
+      }
+
+      error.hidden = true;
+      delete invalidFields[feature.id];
+      calculatedFeatures[feature.id] = true;
+      renderResult(feature, values, result);
+    });
+
+    if (calculatedFeatures[feature.id] && formValues[feature.id]) {
+      renderResult(feature, formValues[feature.id], result);
+    } else if (invalidFields[feature.id] && formValues[feature.id]) {
+      const validationMessage = validateForm(feature, formValues[feature.id]);
+      if (validationMessage) {
+        error.textContent = validationMessage.message;
+        error.hidden = false;
+      }
+    }
+  }
+
+  function renderSection(feature) {
+    const ui = data.ui[language];
+    const calculatorTitle = calculatorTitles[feature.id];
+    const interactiveTitle = interactiveTitles[feature.id];
+    document.getElementById("section-icon").textContent = feature.icon;
+    document.getElementById("section-title").textContent = calculatorTitle
+      ? ui[calculatorTitle]
+      : interactiveTitle
+        ? ui[interactiveTitle]
+        : (language === "en" ? feature.en : feature.hi);
+    textElements.sectionEyebrow.textContent = calculatorTitle
+      ? ui.calculatorEyebrow
+      : interactiveTitle
+        ? ui.toolEyebrow
+        : data.copy[language].sectionEyebrow;
+
+    if (calculatorFields[feature.id]) {
+      textElements.sectionCopy.hidden = true;
+      calculatorContainer.hidden = false;
+      renderCalculatorForm(feature);
+    } else if (interactiveTitle) {
+      textElements.sectionCopy.hidden = true;
+      calculatorContainer.hidden = false;
+      renderInteractiveFeature(feature);
+    } else {
+      calculatorContainer.hidden = true;
+      textElements.sectionCopy.hidden = false;
+      textElements.sectionCopy.textContent = data.copy[language].sectionPlaceholder;
+    }
+  }
+
+  // Shared helpers keep the newer tools' controls consistent and easy to build.
+  function makeToolField(name, labelText, type, value, placeholder) {
+    const field = document.createElement("div");
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    field.className = "form-field";
+    label.className = "form-label";
+    label.htmlFor = "tool-" + name;
+    label.textContent = labelText;
+    input.id = "tool-" + name;
+    input.name = name;
+    input.type = type;
+    input.className = "form-control";
+    input.value = value || "";
+    if (placeholder) {
+      input.placeholder = placeholder;
+    }
+    field.append(label, input);
+    return { field: field, input: input };
+  }
+
+  function makeToolSelect(name, labelText, options, selectedValue) {
+    const field = document.createElement("div");
+    const label = document.createElement("label");
+    const select = document.createElement("select");
+    field.className = "form-field";
+    label.className = "form-label";
+    label.htmlFor = "tool-" + name;
+    label.textContent = labelText;
+    select.id = "tool-" + name;
+    select.name = name;
+    select.className = "form-control";
+    options.forEach(function (item) {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = item[language];
+      option.selected = item.id === selectedValue;
+      select.append(option);
+    });
+    field.append(label, select);
+    return { field: field, select: select };
+  }
+
+  function makeToolButton(label, className, handler) {
+    const button = document.createElement("button");
+    button.className = className || "calculate-button";
+    button.type = "button";
+    button.textContent = label;
+    button.addEventListener("click", handler);
+    return button;
+  }
+
+  function renderInteractiveFeature(feature) {
+    if (feature.id === "disease-doctor") {
+      renderDiseaseDoctor();
+    } else if (feature.id === "shops-kvk") {
+      renderShops();
+    } else if (feature.id === "mandi-rates") {
+      renderMandiRates();
+    } else if (feature.id === "govt-schemes") {
+      renderSchemes();
+    } else if (feature.id === "power-cut") {
+      renderPowerTracker();
+    } else if (feature.id === "weather") {
+      renderWeather();
+    }
+  }
+
+  function renderDiseaseDoctor() {
+    const ui = data.ui[language];
+    const panel = document.createElement("div");
+    const cropField = makeToolSelect("disease-crop", ui.diseaseCrop, data.crops, toolState.diseaseCrop);
+    const photoField = makeToolField("disease-photo", ui.photoUpload, "file", "", "");
+    const photoNote = document.createElement("p");
+    const previewArea = document.createElement("div");
+    const preview = document.createElement("img");
+    const removePhoto = makeToolButton(ui.removePhoto, "remove-photo-button", function () {
+      if (toolState.diseasePhotoUrl) {
+        URL.revokeObjectURL(toolState.diseasePhotoUrl);
+      }
+      toolState.diseasePhotoUrl = "";
+      toolState.diseasePhotoFile = null;
+      photoField.input.value = "";
+      preview.removeAttribute("src");
+      preview.hidden = true;
+      removePhoto.hidden = true;
+    });
+    const symptomsTitle = document.createElement("h2");
+    const symptoms = document.createElement("div");
+    const error = document.createElement("p");
+    const actions = document.createElement("div");
+    const result = document.createElement("section");
+
+    panel.className = "tool-layout disease-layout";
+    photoField.input.accept = "image/*";
+    photoNote.className = "photo-note";
+    photoNote.textContent = ui.photoNote;
+    previewArea.className = "disease-photo-preview";
+    preview.className = "disease-preview";
+    preview.alt = ui.photoPreviewAlt;
+    preview.hidden = !toolState.diseasePhotoUrl;
+    if (toolState.diseasePhotoUrl) {
+      preview.src = toolState.diseasePhotoUrl;
+    }
+    removePhoto.hidden = !toolState.diseasePhotoUrl;
+    previewArea.append(preview, removePhoto);
+    symptomsTitle.className = "tool-subheading";
+    symptomsTitle.textContent = ui.chooseSymptoms;
+    symptoms.className = "symptom-list";
+    error.className = "form-error";
+    error.setAttribute("role", "alert");
+    error.textContent = toolState.diseaseError ? ui[toolState.diseaseError] : "";
+    error.hidden = !toolState.diseaseError;
+    actions.className = "disease-actions";
+    result.className = "disease-result";
+    result.setAttribute("aria-live", "polite");
+    result.hidden = !toolState.diseaseResults;
+
+    cropField.select.addEventListener("change", function () {
+      toolState.diseaseCrop = cropField.select.value;
+      toolState.diseaseError = "";
+      toolState.diseaseResults = false;
+      error.hidden = true;
+      result.hidden = true;
+    });
+
+    photoField.input.addEventListener("change", function () {
+      const file = photoField.input.files && photoField.input.files[0];
+      if (!file) {
+        return;
+      }
+      if (!file.type || file.type.indexOf("image/") !== 0) {
+        toolState.diseaseError = "errorPhoto";
+        error.textContent = ui.errorPhoto;
+        error.hidden = false;
+        photoField.input.value = "";
+        return;
+      }
+      if (toolState.diseasePhotoUrl) {
+        URL.revokeObjectURL(toolState.diseasePhotoUrl);
+      }
+      toolState.diseasePhotoFile = file;
+      toolState.diseasePhotoUrl = URL.createObjectURL(file);
+      toolState.diseaseError = "";
+      toolState.diseaseResults = false;
+      error.hidden = true;
+      result.hidden = true;
+      preview.src = toolState.diseasePhotoUrl;
+      preview.hidden = false;
+      removePhoto.hidden = false;
+    });
+
+    data.diseaseSymptoms.forEach(function (symptom) {
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      const text = document.createElement("span");
+      label.className = "symptom-option";
+      checkbox.type = "checkbox";
+      checkbox.name = "disease-symptom";
+      checkbox.value = symptom.id;
+      checkbox.checked = toolState.diseaseSymptoms.indexOf(symptom.id) !== -1;
+      label.classList.toggle("is-checked", checkbox.checked);
+      text.textContent = symptom[language];
+      label.append(checkbox, text);
+      checkbox.addEventListener("change", function () {
+        label.classList.toggle("is-checked", checkbox.checked);
+        if (checkbox.checked && toolState.diseaseSymptoms.indexOf(symptom.id) === -1) {
+          toolState.diseaseSymptoms.push(symptom.id);
+        } else if (!checkbox.checked) {
+          toolState.diseaseSymptoms = toolState.diseaseSymptoms.filter(function (id) {
+            return id !== symptom.id;
+          });
+        }
+        toolState.diseaseError = "";
+        toolState.diseaseResults = false;
+        error.hidden = true;
+        result.hidden = true;
+      });
+      symptoms.append(label);
+    });
+
+    const checkButton = makeToolButton(ui.checkSymptoms, "calculate-button", function () {
+      if (!toolState.diseaseSymptoms.length) {
+        toolState.diseaseError = "errorSymptoms";
+        error.textContent = ui.errorSymptoms;
+        error.hidden = false;
+        return;
+      }
+      toolState.diseaseError = "";
+      toolState.diseaseResults = true;
+      error.hidden = true;
+      renderDiseaseResult(result);
+    });
+    const resetButton = makeToolButton(ui.resetDisease, "disease-reset-button", function () {
+      if (toolState.diseasePhotoUrl) {
+        URL.revokeObjectURL(toolState.diseasePhotoUrl);
+      }
+      toolState.diseaseCrop = "wheat";
+      toolState.diseaseSymptoms = [];
+      toolState.diseasePhotoFile = null;
+      toolState.diseasePhotoUrl = "";
+      toolState.diseaseError = "";
+      toolState.diseaseResults = false;
+      renderDiseaseDoctor();
+      document.getElementById("tool-disease-crop").focus();
+    });
+    actions.append(checkButton, resetButton);
+
+    panel.append(
+      cropField.field,
+      photoField.field,
+      photoNote,
+      previewArea,
+      symptomsTitle,
+      symptoms,
+      error,
+      actions,
+      result
+    );
+    calculatorContainer.replaceChildren(panel);
+    if (toolState.diseaseResults) {
+      renderDiseaseResult(result);
+    }
+  }
+
+  // Match selected symptoms to broad sample references, never a confirmed diagnosis.
+  function renderDiseaseResult(result) {
+    const ui = data.ui[language];
+    const matches = data.diseaseGuidance.filter(function (guidance) {
+      return guidance.crops.indexOf(toolState.diseaseCrop) !== -1 &&
+        toolState.diseaseSymptoms.indexOf(guidance.symptom) !== -1;
+    });
+    const crop = data.crops.find(function (item) { return item.id === toolState.diseaseCrop; });
+    const urgencyOrder = { low: 1, medium: 2, high: 3 };
+    let urgency = "low";
+    const issues = [];
+    const careSteps = [];
+    result.replaceChildren();
+    result.hidden = false;
+
+    matches.forEach(function (guidance) {
+      if (urgencyOrder[guidance.urgency] > urgencyOrder[urgency]) {
+        urgency = guidance.urgency;
+      }
+      guidance.possibleIssues[language].forEach(function (issue) {
+        if (issues.indexOf(issue) === -1) {
+          issues.push(issue);
+        }
+      });
+      guidance.care[language].forEach(function (step) {
+        if (careSteps.indexOf(step) === -1) {
+          careSteps.push(step);
+        }
+      });
+    });
+
+    const title = document.createElement("h2");
+    const urgencyBadge = document.createElement("p");
+    title.className = "disease-result-title";
+    title.textContent = ui.diseasePossibilities + " — " + crop[language];
+    urgencyBadge.className = "urgency-badge urgency-" + urgency;
+    urgencyBadge.textContent = ui.urgency + ": " + ui["urgency" + urgency.charAt(0).toUpperCase() + urgency.slice(1)];
+    result.append(title, urgencyBadge);
+
+    if (!matches.length) {
+      const empty = document.createElement("p");
+      empty.className = "tool-empty";
+      empty.textContent = ui.noDiseaseGuidance;
+      result.append(empty);
+    } else {
+      const issueHeading = document.createElement("h3");
+      const issueList = document.createElement("ul");
+      issueHeading.className = "disease-list-heading";
+      issueHeading.textContent = ui.possibleIssues;
+      issueList.className = "disease-guidance-list";
+      issues.forEach(function (issue) {
+        const item = document.createElement("li");
+        item.textContent = issue;
+        issueList.append(item);
+      });
+      const careHeading = document.createElement("h3");
+      const careList = document.createElement("ul");
+      careHeading.className = "disease-list-heading";
+      careHeading.textContent = ui.safeCare;
+      careList.className = "disease-guidance-list";
+      careSteps.forEach(function (step) {
+        const item = document.createElement("li");
+        item.textContent = step;
+        careList.append(item);
+      });
+      result.append(issueHeading, issueList, careHeading, careList);
+    }
+
+    const warning = document.createElement("p");
+    warning.className = "disease-warning";
+    warning.textContent = ui.diseaseWarning;
+    result.append(warning);
+  }
+
+  function renderShops() {
+    const ui = data.ui[language];
+    const panel = document.createElement("div");
+    const field = makeToolField(
+      "shop-location",
+      ui.shopLocation,
+      "text",
+      toolState.shopsLocation,
+      ui.shopLocationPlaceholder
+    );
+    const actions = document.createElement("div");
+    const error = document.createElement("p");
+    panel.className = "tool-layout";
+    actions.className = "tool-action-list";
+    error.className = "form-error";
+    error.setAttribute("role", "alert");
+    error.textContent = toolState.shopsError ? ui[toolState.shopsError] : "";
+    error.hidden = !toolState.shopsError;
+
+    field.input.addEventListener("input", function () {
+      toolState.shopsLocation = field.input.value;
+      toolState.shopsError = "";
+      error.hidden = true;
+      actions.querySelectorAll("a[data-map-query]").forEach(function (link) {
+        link.href = "https://www.google.com/maps/search/?api=1&query=" +
+          encodeURIComponent(link.dataset.mapQuery + field.input.value.trim());
+      });
+    });
+
+    [
+      { label: ui.mapKrishiSeva, query: "Krishi Seva Kendra near " },
+      { label: ui.mapSeedShop, query: "Seed and Fertilizer shop near " },
+      { label: ui.mapKvk, query: "Krishi Vigyan Kendra near " }
+    ].forEach(function (action) {
+      const link = document.createElement("a");
+      link.className = "tool-action-button";
+      link.href = "https://www.google.com/maps/search/?api=1&query=" +
+        encodeURIComponent(action.query + field.input.value.trim());
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.dataset.mapQuery = action.query;
+      link.textContent = action.label;
+      link.addEventListener("click", function (event) {
+        const location = field.input.value.trim();
+        if (!location) {
+          event.preventDefault();
+          toolState.shopsLocation = "";
+          toolState.shopsError = "errorLocation";
+          error.textContent = ui.errorLocation;
+          error.hidden = false;
+          field.input.focus();
+          return;
+        }
+        toolState.shopsLocation = location;
+        link.href = "https://www.google.com/maps/search/?api=1&query=" +
+          encodeURIComponent(action.query + location);
+      });
+      actions.append(link);
+    });
+
+    panel.append(field.field, error, actions);
+    calculatorContainer.replaceChildren(panel);
+  }
+
+  function uniqueMarketOptions(idKey, enKey, hiKey, rows) {
+    const found = {};
+    rows.forEach(function (row) {
+      if (!found[row[idKey]]) {
+        found[row[idKey]] = {
+          id: row[idKey],
+          en: row[enKey],
+          hi: row[hiKey]
+        };
+      }
+    });
+    return Object.keys(found).map(function (key) { return found[key]; });
+  }
+
+  function renderMandiRates() {
+    const ui = data.ui[language];
+    const panel = document.createElement("div");
+    const badge = document.createElement("p");
+    const filters = document.createElement("div");
+    const stateOptions = uniqueMarketOptions("stateId", "stateEn", "stateHi", data.mandiRates);
+    const selectedState = stateOptions.some(function (item) { return item.id === toolState.marketState; })
+      ? toolState.marketState : stateOptions[0].id;
+    const stateRows = data.mandiRates.filter(function (row) { return row.stateId === selectedState; });
+    const districtOptions = uniqueMarketOptions("districtId", "districtEn", "districtHi", stateRows);
+    const selectedDistrict = districtOptions.some(function (item) { return item.id === toolState.marketDistrict; })
+      ? toolState.marketDistrict : districtOptions[0].id;
+    const stateField = makeToolSelect("market-state", ui.state, stateOptions, selectedState);
+    const districtField = makeToolSelect("market-district", ui.district, districtOptions, selectedDistrict);
+    const cropField = makeToolSelect("market-crop", ui.marketCrop, data.marketCrops, toolState.marketCrop);
+    const results = document.createElement("div");
+    panel.className = "tool-layout";
+    badge.className = "sample-badge";
+    badge.textContent = ui.sampleBadge;
+    filters.className = "tool-filter-grid";
+    results.className = "market-results";
+    filters.append(stateField.field, districtField.field, cropField.field);
+    panel.append(badge, filters, results);
+
+    stateField.select.addEventListener("change", function () {
+      toolState.marketState = stateField.select.value;
+      toolState.marketDistrict = "";
+      renderMandiRates();
+    });
+    districtField.select.addEventListener("change", function () {
+      toolState.marketDistrict = districtField.select.value;
+      renderMandiRates();
+    });
+    cropField.select.addEventListener("change", function () {
+      toolState.marketCrop = cropField.select.value;
+      renderMandiRates();
+    });
+
+    const matchingRows = stateRows.filter(function (row) {
+      return row.districtId === selectedDistrict && row.cropId === toolState.marketCrop;
+    });
+    if (!matchingRows.length) {
+      const empty = document.createElement("p");
+      empty.className = "tool-empty";
+      empty.textContent = ui.noMarketRates;
+      results.append(empty);
+    } else {
+      matchingRows.forEach(function (row) {
+        const card = document.createElement("article");
+        const heading = document.createElement("h2");
+        const detail = document.createElement("dl");
+        card.className = "market-card";
+        heading.textContent = language === "en" ? row.mandiEn : row.mandiHi;
+        detail.className = "breakdown-list";
+        const crop = data.marketCrops.find(function (item) { return item.id === row.cropId; });
+        const district = districtOptions.find(function (item) { return item.id === row.districtId; });
+        const date = new Intl.DateTimeFormat(language === "hi" ? "hi-IN" : "en-IN", {
+          day: "numeric", month: "short", year: "numeric"
+        }).format(new Date(row.sampleDate + "T12:00:00"));
+        [
+          [ui.state, localized(stateOptions.find(function (item) { return item.id === row.stateId; }))],
+          [ui.district, localized(district)],
+          [ui.marketCrop, localized(crop)],
+          [ui.minRate, "₹" + row.min],
+          [ui.maxRate, "₹" + row.max],
+          [ui.modalRate, "₹" + row.modal],
+          [ui.sampleDate, date]
+        ].forEach(function (entry) {
+          const term = document.createElement("dt");
+          const value = document.createElement("dd");
+          term.textContent = entry[0];
+          value.textContent = entry[1];
+          detail.append(term, value);
+        });
+        card.append(heading, detail);
+        results.append(card);
+      });
+    }
+    calculatorContainer.replaceChildren(panel);
+  }
+
+  function renderSchemes() {
+    const ui = data.ui[language];
+    const panel = document.createElement("div");
+    const filters = document.createElement("div");
+    const search = makeToolField(
+      "scheme-search",
+      ui.searchSchemes,
+      "search",
+      toolState.schemeQuery,
+      ui.schemeSearchPlaceholder
+    );
+    const category = makeToolSelect(
+      "scheme-category",
+      ui.schemeCategory,
+      data.schemeCategories,
+      toolState.schemeCategory
+    );
+    const list = document.createElement("div");
+    filters.className = "tool-filter-grid";
+    list.className = "scheme-list";
+    filters.append(search.field, category.field);
+    panel.className = "tool-layout";
+    panel.append(filters, list);
+
+    function updateList() {
+      toolState.schemeQuery = search.input.value;
+      toolState.schemeCategory = category.select.value;
+      const query = toolState.schemeQuery.trim().toLocaleLowerCase();
+      const matching = data.schemes.filter(function (scheme) {
+        const translatedText = [
+          scheme.name[language],
+          scheme.summary[language],
+          scheme.eligibility[language],
+          scheme.documents[language],
+          scheme.name[language === "en" ? "hi" : "en"],
+          scheme.summary[language === "en" ? "hi" : "en"]
+        ].join(" ").toLocaleLowerCase();
+        return (toolState.schemeCategory === "all" || scheme.category === toolState.schemeCategory) &&
+          (!query || translatedText.indexOf(query) !== -1);
+      });
+      list.replaceChildren();
+      if (!matching.length) {
+        const empty = document.createElement("p");
+        empty.className = "tool-empty";
+        empty.textContent = ui.noSchemes;
+        list.append(empty);
+      }
+      matching.forEach(function (scheme) {
+        const card = document.createElement("article");
+        const heading = document.createElement("h2");
+        card.className = "scheme-card";
+        heading.textContent = scheme.name[language];
+        [
+          [ui.schemeSummary, scheme.summary[language]],
+          [ui.schemeEligibility, scheme.eligibility[language]],
+          [ui.schemeDocuments, scheme.documents[language]]
+        ].forEach(function (entry) {
+          const title = document.createElement("h3");
+          const content = document.createElement("p");
+          title.textContent = entry[0];
+          content.textContent = entry[1];
+          card.append(title, content);
+        });
+        card.prepend(heading);
+        const note = document.createElement("p");
+        note.className = "official-note";
+        note.textContent = ui.officialPortalNote;
+        card.append(note);
+        list.append(card);
+      });
+    }
+
+    search.input.addEventListener("input", updateList);
+    category.select.addEventListener("change", updateList);
+    updateList();
+    calculatorContainer.replaceChildren(panel);
+  }
+
+  function readPowerHistory() {
+    try {
+      const saved = window.localStorage.getItem(powerStorageKey);
+      if (!saved) {
+        return [];
+      }
+      const history = JSON.parse(saved);
+      return Array.isArray(history) ? history.filter(function (entry) {
+        return entry && typeof entry.location === "string" &&
+          (entry.status === "on" || entry.status === "off") &&
+          typeof entry.timestamp === "string";
+      }) : [];
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function savePowerUpdate(status, location, messageElement) {
+    const ui = data.ui[language];
+    const cleanLocation = location.trim();
+    if (!cleanLocation) {
+      toolState.powerError = "errorLocation";
+      renderPowerTracker();
+      const input = document.getElementById("tool-power-location");
+      if (input) {
+        input.focus();
+      }
+      return;
+    }
+    const history = readPowerHistory();
+    if (!history) {
+      toolState.powerError = "powerStorageError";
+      messageElement.textContent = ui.powerStorageError;
+      messageElement.hidden = false;
+      return;
+    }
+    history.unshift({
+      status: status,
+      location: cleanLocation,
+      timestamp: new Date().toISOString()
+    });
+    try {
+      window.localStorage.setItem(powerStorageKey, JSON.stringify(history.slice(0, 50)));
+      toolState.powerError = "";
+      renderPowerTracker();
+    } catch (error) {
+      toolState.powerError = "powerSaveError";
+      messageElement.textContent = ui.powerSaveError;
+      messageElement.hidden = false;
+    }
+  }
+
+  function renderPowerTracker() {
+    const ui = data.ui[language];
+    const panel = document.createElement("div");
+    const field = makeToolField(
+      "power-location",
+      ui.powerLocation,
+      "text",
+      toolState.powerLocation,
+      ui.powerLocationPlaceholder
+    );
+    const actions = document.createElement("div");
+    const message = document.createElement("p");
+    const note = document.createElement("p");
+    const historyTitle = document.createElement("h2");
+    const historyList = document.createElement("ol");
+    const history = readPowerHistory();
+    panel.className = "tool-layout";
+    actions.className = "power-actions";
+    message.className = "form-error";
+    message.setAttribute("role", "alert");
+    message.textContent = toolState.powerError
+      ? ui[toolState.powerError]
+      : (history === null ? ui.powerStorageError : "");
+    message.hidden = !message.textContent;
+    note.className = "info-note";
+    note.textContent = ui.powerDemoNote;
+    historyTitle.className = "tool-subheading";
+    historyTitle.textContent = ui.powerHistory;
+    historyList.className = "power-history";
+
+    field.input.addEventListener("input", function () {
+      toolState.powerLocation = field.input.value;
+      toolState.powerError = "";
+      message.hidden = true;
+    });
+    actions.append(
+      makeToolButton(ui.powerOn, "status-button status-on", function () {
+        toolState.powerLocation = field.input.value;
+        savePowerUpdate("on", field.input.value, message);
+      }),
+      makeToolButton(ui.powerOff, "status-button status-off", function () {
+        toolState.powerLocation = field.input.value;
+        savePowerUpdate("off", field.input.value, message);
+      })
+    );
+
+    if (history && history.length) {
+      history.slice(0, 20).forEach(function (entry) {
+        const item = document.createElement("li");
+        const status = document.createElement("strong");
+        const location = document.createElement("span");
+        const time = document.createElement("time");
+        const parsedDate = new Date(entry.timestamp);
+        status.className = entry.status === "on" ? "history-on" : "history-off";
+        status.textContent = entry.status === "on" ? ui.powerOn : ui.powerOff;
+        location.textContent = entry.location;
+        time.dateTime = entry.timestamp;
+        time.textContent = Number.isNaN(parsedDate.getTime())
+          ? entry.timestamp
+          : new Intl.DateTimeFormat(language === "hi" ? "hi-IN" : "en-IN", {
+            dateStyle: "medium", timeStyle: "short"
+          }).format(parsedDate);
+        item.append(status, location, time);
+        historyList.append(item);
+      });
+    } else {
+      const empty = document.createElement("li");
+      empty.className = "tool-empty";
+      empty.textContent = ui.emptyPowerHistory;
+      historyList.append(empty);
+    }
+
+    const clearButton = makeToolButton(ui.clearHistory, "clear-history-button", function () {
+      try {
+        window.localStorage.removeItem(powerStorageKey);
+        toolState.powerError = "";
+        renderPowerTracker();
+      } catch (error) {
+        toolState.powerError = "powerClearError";
+        message.textContent = ui.powerClearError;
+        message.hidden = false;
+      }
+    });
+    panel.append(field.field, actions, message, note, historyTitle, historyList, clearButton);
+    calculatorContainer.replaceChildren(panel);
+  }
+
+  function renderWeatherResult(result, forecast) {
+    const ui = data.ui[language];
+    const current = forecast.current;
+    const hourly = forecast.hourly;
+    const probability = hourly && hourly.precipitation_probability
+      ? Math.max.apply(null, hourly.precipitation_probability.slice(0, 24).filter(Number.isFinite))
+      : 0;
+    const rainChance = Number.isFinite(probability) ? probability : 0;
+    const wind = Number(current.wind_speed_10m);
+    const avoidSpray = rainChance >= 50 || wind >= 25;
+    const card = document.createElement("article");
+    const heading = document.createElement("h2");
+    const details = document.createElement("dl");
+    const alert = document.createElement("p");
+    const note = document.createElement("p");
+    card.className = "weather-card";
+    heading.textContent = result.name + (result.admin1 ? ", " + result.admin1 : "");
+    details.className = "breakdown-list";
+    [
+      [ui.temperature, Number(current.temperature_2m).toFixed(1) + " °C"],
+      [ui.rainProbability, Math.round(rainChance) + "%"],
+      [ui.currentPrecipitation, Number(current.precipitation).toFixed(1) + " mm"],
+      [ui.windSpeed, wind.toFixed(1) + " km/h"]
+    ].forEach(function (entry) {
+      const term = document.createElement("dt");
+      const value = document.createElement("dd");
+      term.textContent = entry[0];
+      value.textContent = entry[1];
+      details.append(term, value);
+    });
+    alert.className = "spray-alert " + (avoidSpray ? "spray-avoid" : "spray-ok");
+    alert.textContent = ui.sprayAlert + ": " + (avoidSpray ? ui.avoidSpray : ui.generallySuitable);
+    note.className = "info-note";
+    note.textContent = ui.sprayConditionNote;
+    card.append(heading, details, alert, note);
+    return card;
+  }
+
+  async function checkWeather(place, resultBox, button) {
+    const ui = data.ui[language];
+    const requestId = toolState.weatherRequestId + 1;
+    toolState.weatherRequestId = requestId;
+    toolState.weatherLocation = place;
+    toolState.weatherLoading = true;
+    toolState.weatherError = "";
+    toolState.weatherResult = null;
+    button.disabled = true;
+    button.textContent = ui.weatherLoading;
+    resultBox.replaceChildren();
+    const loading = document.createElement("p");
+    loading.className = "tool-empty";
+    loading.textContent = ui.weatherLoading;
+    resultBox.append(loading);
+
+    try {
+      const geoUrl = "https://geocoding-api.open-meteo.com/v1/search?name=" +
+        encodeURIComponent(place) + "&count=1&format=json";
+      const geoResponse = await fetch(geoUrl);
+      if (!geoResponse.ok) {
+        throw new Error("weather-request-failed");
+      }
+      const geoData = await geoResponse.json();
+      if (requestId !== toolState.weatherRequestId) {
+        return;
+      }
+      if (!geoData.results || !geoData.results.length) {
+        toolState.weatherError = "weatherNotFound";
+        return;
+      }
+
+      const location = geoData.results[0];
+      const forecastUrl = "https://api.open-meteo.com/v1/forecast?latitude=" +
+        encodeURIComponent(location.latitude) + "&longitude=" +
+        encodeURIComponent(location.longitude) +
+        "&current=temperature_2m,wind_speed_10m,precipitation" +
+        "&hourly=precipitation_probability&forecast_days=1&timezone=auto";
+      const forecastResponse = await fetch(forecastUrl);
+      if (!forecastResponse.ok) {
+        throw new Error("weather-request-failed");
+      }
+      const forecast = await forecastResponse.json();
+      if (requestId !== toolState.weatherRequestId) {
+        return;
+      }
+      if (!forecast.current || !Number.isFinite(Number(forecast.current.temperature_2m)) ||
+        !Number.isFinite(Number(forecast.current.wind_speed_10m))) {
+        toolState.weatherError = "weatherNoData";
+        return;
+      }
+      toolState.weatherResult = { location: location, forecast: forecast };
+    } catch (error) {
+      if (requestId === toolState.weatherRequestId) {
+        toolState.weatherError = "weatherUnavailable";
+      }
+    } finally {
+      if (requestId === toolState.weatherRequestId) {
+        toolState.weatherLoading = false;
+        renderWeather();
+      }
+    }
+  }
+
+  function renderWeather() {
+    const ui = data.ui[language];
+    const panel = document.createElement("div");
+    const field = makeToolField(
+      "weather-location",
+      ui.weatherLocation,
+      "text",
+      toolState.weatherLocation,
+      ui.weatherLocationPlaceholder
+    );
+    const button = document.createElement("button");
+    const resultBox = document.createElement("div");
+    const error = document.createElement("p");
+    panel.className = "tool-layout";
+    button.className = "calculate-button weather-submit";
+    button.type = "button";
+    button.disabled = toolState.weatherLoading;
+    button.textContent = toolState.weatherLoading ? ui.weatherLoading : ui.checkWeather;
+    resultBox.className = "weather-result";
+    error.className = "form-error";
+    error.setAttribute("role", "alert");
+    error.textContent = toolState.weatherError ? ui[toolState.weatherError] : "";
+    error.hidden = !toolState.weatherError;
+    field.input.addEventListener("input", function () {
+      toolState.weatherLocation = field.input.value;
+      toolState.weatherError = "";
+      toolState.weatherResult = null;
+      error.hidden = true;
+    });
+    button.addEventListener("click", function () {
+      const place = field.input.value.trim();
+      if (!place) {
+        toolState.weatherError = "weatherEmptyLocation";
+        error.textContent = ui.weatherEmptyLocation;
+        error.hidden = false;
+        field.input.focus();
+        return;
+      }
+      checkWeather(place, resultBox, button);
+      renderWeather();
+    });
+    field.input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        button.click();
+      }
+    });
+    panel.append(field.field, button, error);
+    if (toolState.weatherLoading) {
+      const loading = document.createElement("p");
+      loading.className = "tool-empty";
+      loading.textContent = ui.weatherLoading;
+      resultBox.append(loading);
+    } else if (toolState.weatherResult) {
+      resultBox.append(renderWeatherResult(
+        toolState.weatherResult.location,
+        toolState.weatherResult.forecast
+      ));
+    }
+    if (resultBox.childNodes.length) {
+      panel.append(resultBox);
+    }
+    calculatorContainer.replaceChildren(panel);
+  }
+
+  function validateForm(feature, values) {
+    const ui = data.ui[language];
+    if (feature.id === "seeding" || feature.id === "fertilizer") {
+      if (!values.area || !Number.isFinite(Number(values.area)) || Number(values.area) <= 0) {
+        return { field: "area", message: ui.errorArea };
+      }
+      if (values.unit === "bigha" &&
+        (!values.bighaSize || !Number.isFinite(Number(values.bighaSize)) || Number(values.bighaSize) <= 0)) {
+        return { field: "bighaSize", message: ui.errorBigha };
+      }
+    }
+    if (feature.id === "irrigation" && !values.sowingDate) {
+      return { field: "sowingDate", message: ui.errorDate };
+    }
+    return null;
+  }
+
+  function areaInHectares(values) {
+    const area = Number(values.area);
+    if (values.unit === "hectare") {
+      return area;
+    }
+    if (values.unit === "bigha") {
+      return area * Number(values.bighaSize) * data.squareFeetToHectares;
+    }
+    return area * 0.40468564224;
+  }
+
+  function formatNumber(value) {
+    return Number(value).toFixed(1);
+  }
+
+  function addResultHeading(result, text) {
+    const heading = document.createElement("h2");
+    heading.className = "result-title";
+    heading.textContent = text;
+    result.append(heading);
+  }
+
+  function addBreakdown(result, rows) {
+    const heading = document.createElement("h3");
+    const list = document.createElement("dl");
+    heading.className = "breakdown-heading";
+    heading.textContent = data.ui[language].calculation;
+    list.className = "breakdown-list";
+    rows.forEach(function (row) {
+      const term = document.createElement("dt");
+      const detail = document.createElement("dd");
+      term.textContent = row[0];
+      detail.textContent = row[1];
+      list.append(term, detail);
+    });
+    result.append(heading, list);
+  }
+
+  function addDemoNote(result) {
+    const note = document.createElement("p");
+    note.className = "demo-note";
+    note.textContent = data.ui[language].note;
+    result.append(note);
+  }
+
+  function unitName(unit, amount) {
+    const ui = data.ui[language];
+    if (language === "en" && Number(amount) === 1) {
+      return unit === "hectare" ? "hectare" : unit === "bigha" ? "bigha" : "acre";
+    }
+    if (unit === "hectare") {
+      return ui.unitHectare;
+    }
+    if (unit === "bigha") {
+      return ui.unitBigha;
+    }
+    return ui.unitAcre;
+  }
+
+  function displayDate(date) {
+    const locale = language === "hi" ? "hi-IN" : "en-IN";
+    return new Intl.DateTimeFormat(locale, {
+      day: "numeric",
+      month: "short",
+      year: "numeric"
+    }).format(date);
+  }
+
+  function createResultTable(columns, rows) {
+    const wrapper = document.createElement("div");
+    const table = document.createElement("table");
+    const head = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    const body = document.createElement("tbody");
+    wrapper.className = "result-table-wrap";
+
+    columns.forEach(function (column) {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = column;
+      headRow.append(cell);
+    });
+    head.append(headRow);
+    rows.forEach(function (row) {
+      const tableRow = document.createElement("tr");
+      row.forEach(function (value) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        tableRow.append(cell);
+      });
+      body.append(tableRow);
+    });
+    table.append(head, body);
+    wrapper.append(table);
+    return wrapper;
+  }
+
+  function renderSeedResult(values, result) {
+    const ui = data.ui[language];
+    const crop = data.crops.find(function (item) { return item.id === values.crop; });
+    const hectares = areaInHectares(values);
+    const rate = data.seedRatesKgPerHectare[values.crop][values.sowingMethod];
+    const amount = hectares * rate;
+    const method = values.sowingMethod === "line" ? ui.line : ui.broadcast;
+
+    addResultHeading(result, ui.estimatedSeed + ": " + formatNumber(amount) + " kg");
+    const breakdown = [
+      [ui.crop, localized(crop)],
+      [ui.area, values.area + " " + unitName(values.unit, values.area)],
+      [ui.hectares, formatNumber(hectares)],
+      [ui.rate, rate + " " + ui.perHectare],
+      [ui.method, method]
+    ];
+    if (values.unit === "bigha") {
+      breakdown.splice(2, 0, [ui.bighaSize, values.bighaSize + " sq ft"]);
+    }
+    addBreakdown(result, breakdown);
+  }
+
+  function renderFertilizerResult(values, result) {
+    const ui = data.ui[language];
+    const hectares = areaInHectares(values);
+    const rates = data.fertilizerRatesKgPerHectare[values.crop][values.stage];
+    const soilFactor = data.soilFertilizerFactors[values.soil];
+    const rows = data.fertilizerProducts.map(function (product) {
+      const kg = rates[product.id] * soilFactor * hectares;
+      return [
+        localized(product),
+        formatNumber(kg) + " kg",
+        formatNumber(kg / product.bagKg)
+      ];
+    });
+    const soil = data.soils.find(function (item) { return item.id === values.soil; });
+
+    addResultHeading(result, ui.result + " — " + values.area + " " + unitName(values.unit, values.area));
+    addBreakdown(result, [
+      [ui.crop, localized(data.crops.find(function (item) { return item.id === values.crop; }))],
+      [ui.hectares, formatNumber(hectares)],
+      [ui.soil, localized(soil)],
+      [ui.stage, values.stage === "sowing" ? ui.sowing : ui.topDressing]
+    ]);
+    result.append(createResultTable(
+      [ui.product, ui.quantity, ui.approxBags],
+      rows
+    ));
+  }
+
+  function makeLocalDate(dateText) {
+    const parts = dateText.split("-").map(Number);
+    return new Date(parts[0], parts[1] - 1, parts[2]);
+  }
+
+  function renderIrrigationResult(values, result) {
+    const ui = data.ui[language];
+    const soilOffset = data.soilIrrigationDayAdjustment[values.soil];
+    const sowingDate = makeLocalDate(values.sowingDate);
+    const stages = data.irrigationStages[values.crop];
+    const rows = stages.map(function (stage) {
+      const days = Math.max(1, stage.days + soilOffset);
+      const wateringDate = new Date(sowingDate.getTime());
+      wateringDate.setDate(wateringDate.getDate() + days);
+      return [
+        localized(stage),
+        String(days),
+        displayDate(wateringDate)
+      ];
+    });
+
+    addResultHeading(result, ui.result);
+    result.append(createResultTable(
+      [ui.irrigationStage, ui.daysAfterSowing, ui.estimatedDate],
+      rows
+    ));
+  }
+
+  function renderAdvisorResult(values, result) {
+    const ui = data.ui[language];
+    const rankedCrops = data.advisorCrops.map(function (crop, index) {
+      const seasonMatch = crop.seasons.indexOf(values.season) !== -1;
+      const soilMatch = crop.soils.indexOf(values.soil) !== -1;
+      const waterMatch = crop.water.indexOf(values.water) !== -1;
+      return {
+        crop: crop,
+        index: index,
+        score: (seasonMatch ? 3 : 0) + (soilMatch ? 2 : 0) + (waterMatch ? 2 : 0)
+      };
+    });
+
+    rankedCrops.sort(function (a, b) {
+      return b.score - a.score || a.index - b.index;
+    });
+    addResultHeading(result, ui.matches);
+
+    const list = document.createElement("ol");
+    list.className = "crop-match-list";
+    rankedCrops.slice(0, 3).forEach(function (match) {
+      const item = document.createElement("li");
+      const name = document.createElement("strong");
+      const reason = document.createElement("span");
+      name.textContent = localized(match.crop);
+      reason.textContent = match.crop.reason[language];
+      item.append(name, reason);
+      list.append(item);
+    });
+    result.append(list);
+  }
+
+  function renderResult(feature, values, result) {
+    result.replaceChildren();
+    result.hidden = false;
+
+    if (feature.id === "seeding") {
+      renderSeedResult(values, result);
+    } else if (feature.id === "fertilizer") {
+      renderFertilizerResult(values, result);
+    } else if (feature.id === "irrigation") {
+      renderIrrigationResult(values, result);
+    } else if (feature.id === "crop-advisor") {
+      renderAdvisorResult(values, result);
+    }
+    addDemoNote(result);
+  }
+
+  function openFeature(feature) {
+    activeFeature = feature;
+    renderSection(feature);
+    homeView.hidden = true;
+    sectionView.hidden = false;
+    backButton.focus();
+    window.scrollTo(0, 0);
+  }
+
+  function goHome() {
+    activeFeature = null;
+    sectionView.hidden = true;
+    homeView.hidden = false;
+    document.getElementById("welcome-title").focus();
+    window.scrollTo(0, 0);
+  }
+
+  languageButton.addEventListener("click", function () {
+    language = language === "en" ? "hi" : "en";
+    renderLanguage();
+  });
+  backButton.addEventListener("click", goHome);
+
+  // Headings are not normally focusable, so allow focus when returning home.
+  document.getElementById("welcome-title").setAttribute("tabindex", "-1");
+  renderLanguage();
+}());

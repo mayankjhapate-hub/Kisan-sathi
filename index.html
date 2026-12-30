@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#315b3b">
+    <meta name="description" content="Kisan Sathi: simple farming tools and information for every farmer.">
+    <title>Kisan Sathi</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="js/data.js" defer></script>
+    <script src="js/app.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="#" aria-label="Kisan Sathi home">
+        <span class="brand-mark" aria-hidden="true">🌱</span>
+        <span>Kisan Sathi</span>
+      </a>
+      <button class="language-toggle" id="language-toggle" type="button" aria-label="Switch language">
+        हिंदी
+      </button>
+    </header>
+
+    <main class="page-content">
+      <section class="welcome" id="home-view" aria-labelledby="welcome-title">
+        <p class="eyebrow" id="welcome-eyebrow">YOUR FARMING COMPANION</p>
+        <h1 id="welcome-title">Namaste, Kisan!</h1>
+        <p class="welcome-copy" id="welcome-copy">What can we help you with today?</p>
+        <div class="feature-grid" id="feature-grid" aria-label="Farming tools"></div>
+      </section>
+
+      <section class="section-view" id="section-view" aria-labelledby="section-title" hidden>
+        <button class="back-button" id="back-button" type="button">
+          <span aria-hidden="true">←</span>
+          <span id="back-label">Back to Home</span>
+        </button>
+        <div class="section-panel">
+          <span class="section-icon" id="section-icon" aria-hidden="true"></span>
+          <p class="eyebrow" id="section-eyebrow">COMING UP</p>
+          <h1 id="section-title"></h1>
+          <p class="section-copy" id="section-copy"></p>
+          <div class="calculator-container" id="calculator-container" hidden></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <p id="footer-copy">Growing together, one season at a time.</p>
+    </footer>
+  </body>
+</html>
