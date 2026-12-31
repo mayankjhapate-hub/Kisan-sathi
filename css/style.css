@@ -306,6 +306,11 @@ h1 {
   outline-offset: 3px;
 }
 
+.calculate-button:disabled {
+  cursor: wait;
+  opacity: 0.75;
+}
+
 .form-error {
   margin: 16px 0 0;
   padding: 12px 14px;
@@ -396,6 +401,142 @@ h1 {
 
 .result-table-wrap tr:last-child td {
   border-bottom: 0;
+}
+
+.fertilizer-save-action {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.fertilizer-save-action[hidden] {
+  display: none;
+}
+
+.save-result-button,
+.clear-saved-results-button,
+.delete-saved-result-button {
+  min-height: 46px;
+  padding: 10px 15px;
+  border-radius: 12px;
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.save-result-button {
+  border: 0;
+  background: var(--green-700);
+  color: white;
+}
+
+.save-result-button:hover,
+.save-result-button:focus-visible {
+  background: var(--green-900);
+}
+
+.save-result-button:focus-visible,
+.clear-saved-results-button:focus-visible,
+.delete-saved-result-button:focus-visible {
+  outline: 3px solid #d5aa62;
+  outline-offset: 3px;
+}
+
+.fertilizer-save-message {
+  margin: 0;
+  color: #8d2e20;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.fertilizer-save-message[hidden] {
+  display: none;
+}
+
+.fertilizer-saved-results {
+  display: grid;
+  gap: 12px;
+  margin-top: 24px;
+  text-align: left;
+}
+
+.fertilizer-saved-results[hidden] {
+  display: none;
+}
+
+.fertilizer-saved-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fertilizer-saved-header h2 {
+  margin: 0;
+  color: var(--green-900);
+  font-size: 1.15rem;
+}
+
+.clear-saved-results-button {
+  border: 1px solid #b75a4c;
+  background: white;
+  color: #8b3024;
+}
+
+.clear-saved-results-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.fertilizer-saved-list {
+  display: grid;
+  gap: 10px;
+}
+
+.fertilizer-saved-card {
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: white;
+}
+
+.fertilizer-saved-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.fertilizer-saved-card-header time {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.delete-saved-result-button {
+  min-height: 40px;
+  border: 1px solid #b75a4c;
+  background: white;
+  color: #8b3024;
+  font-size: 0.86rem;
+}
+
+.fertilizer-saved-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.fertilizer-saved-details dt {
+  color: var(--muted);
+}
+
+.fertilizer-saved-details dd {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 650;
+  text-align: right;
 }
 
 .crop-match-list {

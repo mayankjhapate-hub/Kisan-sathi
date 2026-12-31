@@ -32,9 +32,13 @@
     diseasePhotoFile: null,
     diseasePhotoUrl: "",
     diseaseError: "",
-    diseaseResults: false
+    diseaseResults: false,
+    diseaseAiLoading: false,
+    diseaseAiError: "",
+    diseaseAiResult: null
   };
   const powerStorageKey = "kisanSathiPowerHistoryV1";
+  const fertilizerResultsStorageKey = "kisanSathiFertilizerResultsV1";
 
   const textElements = {
     eyebrow: document.getElementById("welcome-eyebrow"),
@@ -227,6 +231,8 @@
     const form = document.createElement("form");
     const fields = calculatorFields[feature.id];
     const result = document.createElement("div");
+    const fertilizerSaveAction = document.createElement("div");
+    const fertilizerSavedResults = document.createElement("section");
 
     form.className = "calculator-form";
     form.noValidate = true;
@@ -271,15 +277,42 @@
     result.className = "result-box";
     result.setAttribute("aria-live", "polite");
     result.hidden = true;
-    calculatorContainer.replaceChildren(form, error, result);
+    fertilizerSaveAction.className = "fertilizer-save-action";
+    fertilizerSaveAction.hidden = true;
+    fertilizerSavedResults.className = "fertilizer-saved-results";
+    if (feature.id === "fertilizer") {
+      fertilizerSavedResults.hidden = false;
+      fertilizerSaveAction.hidden = true;
+      const saveButton = document.createElement("button");
+      const saveMessage = document.createElement("p");
+      saveButton.className = "save-result-button";
+      saveButton.type = "button";
+      saveButton.textContent = ui.saveResult;
+      saveMessage.className = "fertilizer-save-message";
+      saveMessage.setAttribute("role", "alert");
+      saveMessage.hidden = true;
+      fertilizerSaveAction.append(saveButton, saveMessage);
+      saveButton.addEventListener("click", function () {
+        const saved = saveFertilizerResult(formValues[feature.id], fertilizerSavedResults);
+        saveMessage.textContent = saved ? "" : ui.fertilizerSaveError;
+        saveMessage.hidden = saved;
+      });
+    } else {
+      fertilizerSavedResults.hidden = true;
+    }
+    calculatorContainer.replaceChildren(form, error, result, fertilizerSaveAction, fertilizerSavedResults);
     calculatorContainer.hidden = false;
     refreshBighaField(form);
+    if (feature.id === "fertilizer") {
+      renderFertilizerSavedResults(fertilizerSavedResults);
+    }
 
     form.addEventListener("input", function () {
       saveFormValues(feature, form);
       delete invalidFields[feature.id];
       error.hidden = true;
       result.hidden = true;
+      fertilizerSaveAction.hidden = true;
       calculatedFeatures[feature.id] = false;
     });
     form.addEventListener("change", function () {
@@ -288,6 +321,7 @@
       delete invalidFields[feature.id];
       error.hidden = true;
       result.hidden = true;
+      fertilizerSaveAction.hidden = true;
       calculatedFeatures[feature.id] = false;
     });
     form.addEventListener("submit", function (event) {
@@ -310,10 +344,16 @@
       delete invalidFields[feature.id];
       calculatedFeatures[feature.id] = true;
       renderResult(feature, values, result);
+      if (feature.id === "fertilizer") {
+        fertilizerSaveAction.hidden = false;
+      }
     });
 
     if (calculatedFeatures[feature.id] && formValues[feature.id]) {
       renderResult(feature, formValues[feature.id], result);
+      if (feature.id === "fertilizer") {
+        fertilizerSaveAction.hidden = false;
+      }
     } else if (invalidFields[feature.id] && formValues[feature.id]) {
       const validationMessage = validateForm(feature, formValues[feature.id]);
       if (validationMessage) {
@@ -422,6 +462,174 @@
     }
   }
 
+  function compressDiseasePhoto(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file || file.type.indexOf("image/") !== 0) {
+        reject(new Error("invalid-photo"));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = function () {
+        const image = new Image();
+        image.onload = function () {
+          const scale = Math.min(1, 1024 / Math.max(image.width, image.height));
+          const width = Math.max(1, Math.round(image.width * scale));
+          const height = Math.max(1, Math.round(image.height * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext("2d");
+          if (!context) {
+            reject(new Error("canvas-unavailable"));
+            return;
+          }
+          context.drawImage(image, 0, 0, width, height);
+          canvas.toBlob(function (blob) {
+            if (!blob) {
+              reject(new Error("compression-failed"));
+              return;
+            }
+            const blobReader = new FileReader();
+            blobReader.onload = function () {
+              const dataUrl = String(blobReader.result || "");
+              resolve({
+                imageBase64: dataUrl.indexOf(",") !== -1 ? dataUrl.split(",")[1] : "",
+                imageMimeType: "image/jpeg"
+              });
+            };
+            blobReader.onerror = function () {
+              reject(new Error("read-failed"));
+            };
+            blobReader.readAsDataURL(blob);
+          }, "image/jpeg", 0.75);
+        };
+        image.onerror = function () {
+          reject(new Error("image-read-failed"));
+        };
+        image.src = String(reader.result);
+      };
+      reader.onerror = function () {
+        reject(new Error("read-failed"));
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function askDiseaseAi(result, error, button) {
+    const ui = data.ui[language];
+    if (!toolState.diseaseSymptoms.length) {
+      toolState.diseaseError = "errorSymptoms";
+      error.textContent = ui.errorSymptoms;
+      error.hidden = false;
+      return;
+    }
+
+    toolState.diseaseAiLoading = true;
+    toolState.diseaseAiError = "";
+    toolState.diseaseAiResult = null;
+    button.disabled = true;
+    button.textContent = ui.askingAi;
+    error.hidden = true;
+
+    let imagePayload = {};
+    try {
+      if (toolState.diseasePhotoFile) {
+        imagePayload = await compressDiseasePhoto(toolState.diseasePhotoFile);
+      }
+      const crop = data.crops.find(function (item) { return item.id === toolState.diseaseCrop; });
+      const symptoms = data.diseaseSymptoms
+        .filter(function (symptom) { return toolState.diseaseSymptoms.indexOf(symptom.id) !== -1; })
+        .map(function (symptom) { return symptom[language]; });
+      const response = await fetch("/api/diagnose", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          crop: crop ? crop[language] : toolState.diseaseCrop,
+          symptoms: symptoms,
+          language: language,
+          imageBase64: imagePayload.imageBase64 || "",
+          imageMimeType: imagePayload.imageMimeType || ""
+        })
+      });
+      const payload = await response.json().catch(function () { return {}; });
+      if (!response.ok) {
+        throw new Error(payload.error || ui.aiUnavailable);
+      }
+      toolState.diseaseAiResult = payload;
+      toolState.diseaseAiError = "";
+      renderAiDiseaseResult(result);
+    } catch (requestError) {
+      toolState.diseaseAiError = requestError.message === "invalid-photo" ||
+        requestError.message === "canvas-unavailable" ||
+        requestError.message === "compression-failed" ||
+        requestError.message === "image-read-failed" ||
+        requestError.message === "read-failed"
+        ? ui.photoCompressionError
+        : (requestError.message || ui.aiUnavailable);
+      error.textContent = toolState.diseaseAiError;
+      error.hidden = false;
+    } finally {
+      toolState.diseaseAiLoading = false;
+      button.disabled = false;
+      button.textContent = ui.askAi;
+    }
+  }
+
+  function renderAiDiseaseResult(result) {
+    const ui = data.ui[language];
+    const ai = toolState.diseaseAiResult;
+    if (!ai) {
+      return;
+    }
+    result.replaceChildren();
+    result.hidden = false;
+
+    const title = document.createElement("h2");
+    title.className = "disease-result-title";
+    title.textContent = ui.aiResult;
+    result.append(title);
+
+    const urgency = ["low", "medium", "high"].indexOf(ai.urgency) !== -1 ? ai.urgency : "medium";
+    const urgencyBadge = document.createElement("p");
+    urgencyBadge.className = "urgency-badge urgency-" + urgency;
+    urgencyBadge.textContent = ui.urgency + ": " +
+      ui["urgency" + urgency.charAt(0).toUpperCase() + urgency.slice(1)];
+    result.append(urgencyBadge);
+
+    if (Array.isArray(ai.possibilities) && ai.possibilities.length) {
+      const heading = document.createElement("h3");
+      heading.className = "disease-list-heading";
+      heading.textContent = ui.possibleIssues;
+      const list = document.createElement("ul");
+      list.className = "disease-guidance-list";
+      ai.possibilities.forEach(function (item) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        list.append(li);
+      });
+      result.append(heading, list);
+    }
+
+    if (Array.isArray(ai.careSteps) && ai.careSteps.length) {
+      const heading = document.createElement("h3");
+      heading.className = "disease-list-heading";
+      heading.textContent = ui.safeCare;
+      const list = document.createElement("ul");
+      list.className = "disease-guidance-list";
+      ai.careSteps.forEach(function (item) {
+        const li = document.createElement("li");
+        li.textContent = item;
+        list.append(li);
+      });
+      result.append(heading, list);
+    }
+
+    const warning = document.createElement("p");
+    warning.className = "disease-warning";
+    warning.textContent = ai.expertReminder || ui.diseaseWarning;
+    result.append(warning);
+  }
+
   function renderDiseaseDoctor() {
     const ui = data.ui[language];
     const panel = document.createElement("div");
@@ -476,6 +684,8 @@
       toolState.diseaseCrop = cropField.select.value;
       toolState.diseaseError = "";
       toolState.diseaseResults = false;
+      toolState.diseaseAiResult = null;
+      toolState.diseaseAiError = "";
       error.hidden = true;
       result.hidden = true;
     });
@@ -499,6 +709,8 @@
       toolState.diseasePhotoUrl = URL.createObjectURL(file);
       toolState.diseaseError = "";
       toolState.diseaseResults = false;
+      toolState.diseaseAiResult = null;
+      toolState.diseaseAiError = "";
       error.hidden = true;
       result.hidden = true;
       preview.src = toolState.diseasePhotoUrl;
@@ -529,6 +741,8 @@
         }
         toolState.diseaseError = "";
         toolState.diseaseResults = false;
+        toolState.diseaseAiResult = null;
+        toolState.diseaseAiError = "";
         error.hidden = true;
         result.hidden = true;
       });
@@ -544,9 +758,18 @@
       }
       toolState.diseaseError = "";
       toolState.diseaseResults = true;
+      toolState.diseaseAiResult = null;
       error.hidden = true;
       renderDiseaseResult(result);
     });
+    const aiButton = makeToolButton(
+      toolState.diseaseAiLoading ? ui.askingAi : ui.askAi,
+      "calculate-button",
+      function () {
+        askDiseaseAi(result, error, aiButton);
+      }
+    );
+    aiButton.disabled = toolState.diseaseAiLoading;
     const resetButton = makeToolButton(ui.resetDisease, "disease-reset-button", function () {
       if (toolState.diseasePhotoUrl) {
         URL.revokeObjectURL(toolState.diseasePhotoUrl);
@@ -557,10 +780,13 @@
       toolState.diseasePhotoUrl = "";
       toolState.diseaseError = "";
       toolState.diseaseResults = false;
+      toolState.diseaseAiLoading = false;
+      toolState.diseaseAiError = "";
+      toolState.diseaseAiResult = null;
       renderDiseaseDoctor();
       document.getElementById("tool-disease-crop").focus();
     });
-    actions.append(checkButton, resetButton);
+    actions.append(checkButton, aiButton, resetButton);
 
     panel.append(
       cropField.field,
@@ -1308,6 +1534,181 @@
     table.append(head, body);
     wrapper.append(table);
     return wrapper;
+  }
+
+  function readFertilizerResults() {
+    try {
+      const saved = window.localStorage.getItem(fertilizerResultsStorageKey);
+      if (!saved) {
+        return [];
+      }
+      const results = JSON.parse(saved);
+      return Array.isArray(results) ? results.filter(function (entry) {
+        return entry && entry.id && entry.timestamp && entry.cropId;
+      }) : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function formatSavedDate(timestamp) {
+    const locale = language === "hi" ? "hi-IN" : "en-IN";
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) {
+      return timestamp;
+    }
+    return date.toLocaleString(locale, {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit"
+    });
+  }
+
+  function saveFertilizerResult(values, savedResultsSection) {
+    if (!values) {
+      return false;
+    }
+    const hectares = areaInHectares(values);
+    const rates = data.fertilizerRatesKgPerHectare[values.crop][values.stage];
+    const soilFactor = data.soilFertilizerFactors[values.soil];
+    const products = {};
+    data.fertilizerProducts.forEach(function (product) {
+      const kg = rates[product.id] * soilFactor * hectares;
+      products[product.id] = {
+        kg: Number(formatNumber(kg)),
+        bags: Number(formatNumber(kg / product.bagKg))
+      };
+    });
+    const timestamp = new Date().toISOString();
+    const entry = {
+      id: timestamp + "-" + Math.random().toString(36).slice(2, 8),
+      timestamp: timestamp,
+      cropId: values.crop,
+      area: Number(values.area),
+      unitId: values.unit,
+      bighaSize: values.unit === "bigha" ? Number(values.bighaSize) : null,
+      soilId: values.soil,
+      stageId: values.stage,
+      products: products
+    };
+    try {
+      const results = readFertilizerResults();
+      results.unshift(entry);
+      window.localStorage.setItem(fertilizerResultsStorageKey, JSON.stringify(results.slice(0, 50)));
+      renderFertilizerSavedResults(savedResultsSection);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function renderFertilizerSavedResults(section) {
+    const ui = data.ui[language];
+    section.replaceChildren();
+
+    const header = document.createElement("div");
+    header.className = "fertilizer-saved-header";
+    const heading = document.createElement("h2");
+    heading.textContent = ui.savedResults;
+    const clearButton = document.createElement("button");
+    clearButton.className = "clear-saved-results-button";
+    clearButton.type = "button";
+    clearButton.textContent = ui.clearAllResults;
+    header.append(heading, clearButton);
+
+    const message = document.createElement("p");
+    message.className = "fertilizer-save-message";
+    message.setAttribute("role", "alert");
+    message.hidden = true;
+
+    const list = document.createElement("div");
+    list.className = "fertilizer-saved-list";
+    const results = readFertilizerResults();
+
+    clearButton.disabled = results.length === 0;
+    clearButton.addEventListener("click", function () {
+      try {
+        window.localStorage.removeItem(fertilizerResultsStorageKey);
+        renderFertilizerSavedResults(section);
+      } catch (error) {
+        message.textContent = ui.fertilizerClearError;
+        message.hidden = false;
+      }
+    });
+
+    if (results.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "tool-empty";
+      empty.textContent = ui.noSavedResults;
+      list.append(empty);
+    } else {
+      results.forEach(function (entry) {
+        const card = document.createElement("article");
+        card.className = "fertilizer-saved-card";
+
+        const cardHeader = document.createElement("div");
+        cardHeader.className = "fertilizer-saved-card-header";
+        const date = document.createElement("time");
+        date.dateTime = entry.timestamp;
+        date.textContent = formatSavedDate(entry.timestamp);
+        const deleteButton = document.createElement("button");
+        deleteButton.className = "delete-saved-result-button";
+        deleteButton.type = "button";
+        deleteButton.textContent = ui.deleteResult;
+        deleteButton.addEventListener("click", function () {
+          try {
+            const remaining = readFertilizerResults().filter(function (item) {
+              return item.id !== entry.id;
+            });
+            window.localStorage.setItem(fertilizerResultsStorageKey, JSON.stringify(remaining));
+            renderFertilizerSavedResults(section);
+          } catch (error) {
+            message.textContent = ui.fertilizerDeleteError;
+            message.hidden = false;
+          }
+        });
+        cardHeader.append(date, deleteButton);
+
+        const crop = data.crops.find(function (item) { return item.id === entry.cropId; });
+        const soil = data.soils.find(function (item) { return item.id === entry.soilId; });
+        const breakdown = document.createElement("dl");
+        breakdown.className = "fertilizer-saved-details";
+
+        function addDetail(label, value) {
+          const term = document.createElement("dt");
+          const detail = document.createElement("dd");
+          term.textContent = label;
+          detail.textContent = value;
+          breakdown.append(term, detail);
+        }
+
+        addDetail(ui.crop, crop ? localized(crop) : entry.cropId);
+        addDetail(ui.area, String(entry.area) + " " + unitName(entry.unitId, entry.area));
+        if (entry.unitId === "bigha" && entry.bighaSize) {
+          addDetail(ui.bighaSize, entry.bighaSize + " sq ft");
+        }
+        addDetail(ui.soil, soil ? localized(soil) : entry.soilId);
+        addDetail(ui.timing, entry.stageId === "sowing" ? ui.sowing : ui.topDressing);
+
+        data.fertilizerProducts.forEach(function (product) {
+          const savedProduct = entry.products && entry.products[product.id];
+          if (savedProduct) {
+            addDetail(
+              localized(product),
+              formatNumber(savedProduct.kg) + " " + ui.kg + " / " +
+                formatNumber(savedProduct.bags) + " " + ui.bags
+            );
+          }
+        });
+
+        card.append(cardHeader, breakdown);
+        list.append(card);
+      });
+    }
+
+    section.append(header, message, list);
   }
 
   function renderSeedResult(values, result) {
