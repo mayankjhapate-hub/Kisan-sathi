@@ -15,6 +15,8 @@
   const toolState = {
     shopsLocation: "",
     shopsError: "",
+    shopsLoading: false,
+    shopsResults: [],
     marketState: "rajasthan",
     marketDistrict: "jaipur",
     marketCrop: "wheat",
@@ -879,6 +881,115 @@
     result.append(warning);
   }
 
+  function renderNearbyShopResults(container) {
+    const ui = data.ui[language];
+    container.replaceChildren();
+    container.hidden = !toolState.shopsLoading &&
+      toolState.shopsResults.length === 0 &&
+      !toolState.shopsError;
+
+    if (toolState.shopsLoading) {
+      const loading = document.createElement("p");
+      loading.className = "tool-empty";
+      loading.textContent = ui.loadingNearbyShops;
+      container.append(loading);
+      container.hidden = false;
+      return;
+    }
+
+    if (!toolState.shopsResults.length) {
+      if (!toolState.shopsError) {
+        const empty = document.createElement("p");
+        empty.className = "tool-empty";
+        empty.textContent = ui.noNearbyShops;
+        container.append(empty);
+        container.hidden = false;
+      }
+      return;
+    }
+
+    const heading = document.createElement("h2");
+    heading.className = "tool-subheading nearby-shops-heading";
+    heading.textContent = ui.nearbyShops;
+    container.append(heading);
+
+    toolState.shopsResults.forEach(function (place) {
+      const card = document.createElement("article");
+      card.className = "nearby-shop-card";
+      const name = document.createElement("h3");
+      name.textContent = place.name;
+      card.append(name);
+
+      if (place.address) {
+        const address = document.createElement("p");
+        address.textContent = place.address;
+        card.append(address);
+      }
+
+      if (typeof place.rating === "number") {
+        const rating = document.createElement("p");
+        rating.className = "nearby-shop-rating";
+        rating.textContent = ui.rating + ": " + place.rating.toFixed(1);
+        card.append(rating);
+      }
+
+      if (place.googleMapsUri) {
+        const link = document.createElement("a");
+        link.className = "nearby-shop-map-link";
+        link.href = place.googleMapsUri;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = ui.openInMaps;
+        card.append(link);
+      }
+      container.append(card);
+    });
+  }
+
+  async function loadNearbyShops(location, button, container, error) {
+    const ui = data.ui[language];
+    if (!location) {
+      toolState.shopsError = "errorLocation";
+      error.textContent = ui.errorLocation;
+      error.hidden = false;
+      return;
+    }
+
+    toolState.shopsLoading = true;
+    toolState.shopsError = "";
+    toolState.shopsResults = [];
+    button.disabled = true;
+    button.textContent = ui.loadingNearbyShops;
+    error.hidden = true;
+    renderNearbyShopResults(container);
+
+    try {
+      const response = await fetch("/api/shops", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          location: location,
+          language: language
+        })
+      });
+      const payload = await response.json().catch(function () { return {}; });
+      if (!response.ok) {
+        throw new Error(payload.error || ui.nearbyShopsError);
+      }
+      toolState.shopsResults = Array.isArray(payload.results) ? payload.results : [];
+    } catch (requestError) {
+      toolState.shopsError = "nearbyShopsError";
+      toolState.shopsResults = [];
+      error.textContent = requestError.message || ui.nearbyShopsError;
+      error.hidden = false;
+    } finally {
+      toolState.shopsLoading = false;
+      button.disabled = false;
+      button.textContent = ui.loadNearbyShops;
+      renderNearbyShopResults(container);
+    }
+  }
+
   function renderShops() {
     const ui = data.ui[language];
     const panel = document.createElement("div");
@@ -891,17 +1002,23 @@
     );
     const actions = document.createElement("div");
     const error = document.createElement("p");
+    const nearbyContainer = document.createElement("section");
     panel.className = "tool-layout";
     actions.className = "tool-action-list";
     error.className = "form-error";
     error.setAttribute("role", "alert");
     error.textContent = toolState.shopsError ? ui[toolState.shopsError] : "";
     error.hidden = !toolState.shopsError;
+    nearbyContainer.className = "nearby-shops-results";
+    nearbyContainer.hidden = true;
 
     field.input.addEventListener("input", function () {
       toolState.shopsLocation = field.input.value;
       toolState.shopsError = "";
+      toolState.shopsResults = [];
       error.hidden = true;
+      nearbyContainer.replaceChildren();
+      nearbyContainer.hidden = true;
       actions.querySelectorAll("a[data-map-query]").forEach(function (link) {
         link.href = "https://www.google.com/maps/search/?api=1&query=" +
           encodeURIComponent(link.dataset.mapQuery + field.input.value.trim());
@@ -939,8 +1056,31 @@
       actions.append(link);
     });
 
-    panel.append(field.field, error, actions);
+    const loadButton = makeToolButton(
+      toolState.shopsLoading ? ui.loadingNearbyShops : ui.loadNearbyShops,
+      "calculate-button",
+      function () {
+        const location = field.input.value.trim();
+        if (!location) {
+          toolState.shopsLocation = "";
+          toolState.shopsError = "errorLocation";
+          error.textContent = ui.errorLocation;
+          error.hidden = false;
+          field.input.focus();
+          return;
+        }
+        toolState.shopsLocation = location;
+        loadNearbyShops(location, loadButton, nearbyContainer, error);
+      }
+    );
+    loadButton.disabled = toolState.shopsLoading;
+    actions.append(loadButton);
+
+    panel.append(field.field, error, actions, nearbyContainer);
     calculatorContainer.replaceChildren(panel);
+    if (toolState.shopsLoading || toolState.shopsResults.length || toolState.shopsError) {
+      renderNearbyShopResults(nearbyContainer);
+    }
   }
 
   function uniqueMarketOptions(idKey, enKey, hiKey, rows) {
